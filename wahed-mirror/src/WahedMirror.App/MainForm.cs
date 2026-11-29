@@ -18,16 +18,16 @@ sealed class MainForm : Form
     readonly LogBuffer _log = new();
     readonly UxPlayProcess _uxplay;
 
-    readonly TextBox _name = new() { Width = 260, MaxLength = MirrorSettings.MaxNameBytes };
-    readonly ComboBox _resolution = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
-    readonly ComboBox _fps = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 80 };
-    readonly CheckBox _lowLatency = new() { Text = "โหมดหน่วงต่ำ", AutoSize = true };
-    readonly CheckBox _audio = new() { Text = "เสียง", AutoSize = true };
-    readonly Button _start = new() { Text = "เริ่ม", Width = 120, Height = 36 };
-    readonly Button _stop = new() { Text = "หยุด", Width = 120, Height = 36, Enabled = false };
-    readonly Button _firewall = new() { Text = "อนุญาต Firewall", Width = 140, Height = 36 };
-    readonly Label _status = new() { AutoSize = true, Font = new Font(SystemFonts.MessageBoxFont!.FontFamily, 11f, FontStyle.Bold) };
-    readonly TextBox _logBox = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, Font = new Font(FontFamily.GenericMonospace, 9f) };
+    readonly TextBox _name = new() { MaxLength = MirrorSettings.MaxNameBytes, BorderStyle = BorderStyle.FixedSingle, Anchor = AnchorStyles.Left | AnchorStyles.Right };
+    readonly ComboBox _resolution = new() { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, Anchor = AnchorStyles.Left | AnchorStyles.Right };
+    readonly ComboBox _fps = new() { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, Width = 90 };
+    readonly CheckBox _lowLatency = new() { Text = "โหมดหน่วงต่ำ", AutoSize = true, ForeColor = Theme.Navy, Margin = new Padding(0, 4, 18, 0) };
+    readonly CheckBox _audio = new() { Text = "เสียง", AutoSize = true, ForeColor = Theme.Navy, Margin = new Padding(0, 4, 0, 0) };
+    readonly PillButton _start = new() { Text = "▶  เริ่ม", Width = 132, Height = 42, Fill = Theme.Yellow, TextColor = Theme.NavyDark, Margin = new Padding(0, 0, 10, 0) };
+    readonly PillButton _stop = new() { Text = "■  หยุด", Width = 112, Height = 42, Fill = Theme.Navy, TextColor = Color.White, Enabled = false, Margin = new Padding(0, 0, 10, 0) };
+    readonly PillButton _firewall = new() { Text = "อนุญาต Firewall", Width = 150, Height = 42, Fill = Color.White, TextColor = Theme.Navy, Outline = Theme.Line, Margin = Padding.Empty };
+    readonly StatusChip _status = new() { Dock = DockStyle.Top, Height = 34 };
+    readonly TextBox _logBox = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, BackColor = Theme.NavyDark, ForeColor = ColorTranslator.FromHtml("#d7e4f5"), Font = Theme.Mono(9f) };
     readonly System.Windows.Forms.Timer _logTimer = new() { Interval = 500 };
     int _shownLogCount = -1;
     string? _shownLastLine;
@@ -36,10 +36,13 @@ sealed class MainForm : Form
     public MainForm()
     {
         Text = "Wahed Mirror";
-        Font = new Font("Tahoma", 10f);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        AutoScaleDimensions = new SizeF(96f, 96f);
+        Font = Theme.Body(10f);
+        BackColor = Theme.Paper;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(560, 520);
-        MinimumSize = new Size(560, 420);
+        ClientSize = new Size(600, 620);
+        MinimumSize = new Size(560, 560);
 
         _uxplay = new UxPlayProcess(_exePath, _log);
         int stale = UxPlayProcess.KillStale(_exePath);
@@ -54,29 +57,39 @@ sealed class MainForm : Form
         foreach (var r in Resolutions) _resolution.Items.Add(r.Label);
         _fps.Items.AddRange(new object[] { "30", "60" });
 
-        var form = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Dock = DockStyle.Top, Padding = new Padding(12) };
+        // settings card
+        var form = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Dock = DockStyle.Top, BackColor = Color.White };
         form.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         AddRow(form, "ชื่อเครื่อง", _name);
         AddRow(form, "ความละเอียด", _resolution);
         AddRow(form, "FPS", _fps);
-        var toggles = new FlowLayoutPanel { AutoSize = true, Margin = Padding.Empty };
+        var toggles = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(3, 6, 3, 0), BackColor = Color.White, WrapContents = false };
         toggles.Controls.AddRange(new Control[] { _lowLatency, _audio });
         AddRow(form, "", toggles);
+        var settingsCard = new Card { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(18, 14, 18, 14) };
+        settingsCard.Controls.Add(form);
 
-        var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Top, Padding = new Padding(12, 0, 12, 0) };
+        var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Top, WrapContents = false, BackColor = Theme.Paper };
         buttons.Controls.AddRange(new Control[] { _start, _stop, _firewall });
 
-        var statusRow = new Panel { Dock = DockStyle.Top, Height = 36, Padding = new Padding(16, 8, 12, 0) };
-        statusRow.Controls.Add(_status);
+        // log card (dark navy)
+        var logTitle = new Label { Text = "บันทึกการทำงาน", Dock = DockStyle.Top, Height = 26, ForeColor = ColorTranslator.FromHtml("#9db4d3"), BackColor = Theme.NavyDark, Font = Theme.Body(9f, FontStyle.Bold) };
+        var logCard = new Card { Dock = DockStyle.Fill, Fill = Theme.NavyDark, Border = Theme.NavyDark, Padding = new Padding(16, 10, 10, 12) };
+        logCard.Controls.Add(_logBox);
+        logCard.Controls.Add(logTitle);
 
-        var logGroup = new GroupBox { Text = "บันทึกการทำงาน", Dock = DockStyle.Fill, Padding = new Padding(8) };
-        logGroup.Controls.Add(_logBox);
+        var body = new Panel { Dock = DockStyle.Fill, Padding = new Padding(20, 18, 20, 20), BackColor = Theme.Paper };
+        body.Controls.Add(logCard);                                   // fill (docked last)
+        body.Controls.Add(Spacer(12));
+        body.Controls.Add(_status);
+        body.Controls.Add(Spacer(12));
+        body.Controls.Add(buttons);
+        body.Controls.Add(Spacer(16));
+        body.Controls.Add(settingsCard);                              // top-most
 
-        Controls.Add(logGroup);
-        Controls.Add(statusRow);
-        Controls.Add(buttons);
-        Controls.Add(form);
+        Controls.Add(body);
+        Controls.Add(new HeaderBar { Text = "Wahed Mirror", Subtitle = "สะท้อนจอไอแพดผ่าน WiFi → OBS" });
 
         _start.Click += (_, _) => StartMirror();
         _stop.Click += (_, _) => _uxplay.Stop();
@@ -89,17 +102,19 @@ sealed class MainForm : Form
         {
             _start.Enabled = false;
             _firewall.Enabled = false;
-            _status.Text = "ไม่พบ uxplay.exe";
-            _status.ForeColor = Color.Firebrick;
+            _status.Set("ไม่พบ uxplay.exe", Theme.Red);
         }
         _logTimer.Start();
     }
 
     static void AddRow(TableLayoutPanel t, string label, Control c)
     {
-        t.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(3, 8, 12, 3) });
+        t.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = Theme.Muted, Margin = new Padding(0, 9, 18, 6) });
+        c.Margin = new Padding(0, 6, 0, 6);
         t.Controls.Add(c);
     }
+
+    static Control Spacer(int height) => new Panel { Dock = DockStyle.Top, Height = height, BackColor = Theme.Paper };
 
     void LoadSettings()
     {
@@ -145,8 +160,7 @@ sealed class MainForm : Form
         RefreshLog();
         if (!_uxplay.StopRequested)
         {
-            _status.Text = $"uxplay หยุดทำงาน (รหัส {code})";
-            _status.ForeColor = Color.Firebrick;
+            _status.Set($"uxplay หยุดทำงาน (รหัส {code})", Theme.Red);
             MessageBox.Show(this, $"uxplay หยุดทำงาน (รหัส {code})\r\n\r\n{_log.Tail(10)}", "Wahed Mirror", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
@@ -156,8 +170,8 @@ sealed class MainForm : Form
         _start.Enabled = !running && File.Exists(_exePath);
         _stop.Enabled = running;
         foreach (Control c in new Control[] { _name, _resolution, _fps, _lowLatency, _audio }) c.Enabled = !running;
-        _status.Text = running ? "กำลังรอไอแพด… (ศูนย์ควบคุม → การสะท้อนหน้าจอ)" : "หยุดแล้ว";
-        _status.ForeColor = running ? Color.ForestGreen : SystemColors.ControlText;
+        if (running) _status.Set("กำลังรอไอแพด… (ศูนย์ควบคุม → การสะท้อนหน้าจอ)", Theme.Green);
+        else _status.Set("หยุดแล้ว", Theme.Muted);
     }
 
     void RefreshLog()
