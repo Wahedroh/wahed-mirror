@@ -2,6 +2,9 @@ name: Build Wahed Mirror
 
 on:
   push:
+    branches: [main]
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
