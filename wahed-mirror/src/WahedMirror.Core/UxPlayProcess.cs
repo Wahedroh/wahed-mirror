@@ -7,6 +7,7 @@ public sealed class UxPlayProcess(string exePath, LogBuffer log) : IDisposable
 {
     Process? _process;
     readonly object _gate = new();
+    readonly KillOnCloseJob _job = new(); // Windows kills uxplay if Wahed Mirror dies without cleanup
 
     /// <summary>Raised (on a worker thread) with the exit code whenever uxplay ends.</summary>
     public event Action<int>? Exited;
@@ -59,16 +60,27 @@ public sealed class UxPlayProcess(string exePath, LogBuffer log) : IDisposable
             foreach (var (k, v) in BuildEnvironment(exePath, Environment.GetEnvironmentVariable("PATH"))) psi.Environment[k] = v;
 
             var p = new Process { StartInfo = psi, EnableRaisingEvents = true };
-            p.OutputDataReceived += (_, e) => { if (e.Data is not null) log.Add(e.Data); };
-            p.ErrorDataReceived += (_, e) => { if (e.Data is not null) log.Add(e.Data); };
+            // e.Data == null marks EOF of that stream. Exited can fire before BeginOutputReadLine runs (very fast exits),
+            // so WaitForExit() alone does not guarantee the last line was read; wait for both EOFs explicitly.
+            var stdoutDone = new ManualResetEventSlim();
+            var stderrDone = new ManualResetEventSlim();
+            p.OutputDataReceived += (_, e) => { if (e.Data is null) stdoutDone.Set(); else log.Add(e.Data); };
+            p.ErrorDataReceived += (_, e) => { if (e.Data is null) stderrDone.Set(); else log.Add(e.Data); };
             p.Exited += (_, _) =>
             {
                 int code;
-                try { code = p.ExitCode; } catch (InvalidOperationException) { code = -1; }
+                try
+                {
+                    p.WaitForExit();
+                    code = p.ExitCode;
+                }
+                catch (InvalidOperationException) { code = -1; }
+                WaitHandle.WaitAll([stdoutDone.WaitHandle, stderrDone.WaitHandle], TimeSpan.FromSeconds(5));
                 Exited?.Invoke(code);
             };
             log.Add($"> uxplay {string.Join(' ', psi.ArgumentList)}");
             p.Start();
+            _job.Assign(p);
             p.BeginOutputReadLine();
             p.BeginErrorReadLine();
             _process = p;
@@ -96,5 +108,28 @@ public sealed class UxPlayProcess(string exePath, LogBuffer log) : IDisposable
             _process?.Dispose();
             _process = null;
         }
+        _job.Dispose();
+    }
+
+    /// <summary>Kills uxplay processes left running from this same folder (e.g. after a crash). Returns how many were killed.</summary>
+    public static int KillStale(string exePath)
+    {
+        int killed = 0;
+        string name = Path.GetFileNameWithoutExtension(exePath);
+        foreach (var p in Process.GetProcessesByName(name))
+        {
+            using (p)
+            {
+                try
+                {
+                    if (!string.Equals(p.MainModule?.FileName, Path.GetFullPath(exePath), StringComparison.OrdinalIgnoreCase)) continue;
+                    p.Kill(entireProcessTree: true);
+                    p.WaitForExit(3000);
+                    killed++;
+                }
+                catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or NotSupportedException) { }
+            }
+        }
+        return killed;
     }
 }

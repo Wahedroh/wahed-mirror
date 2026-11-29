@@ -45,21 +45,44 @@ jobs:
           --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
           -o dist/WahedMirror
 
-      - name: Smoke test bundle (only bundled DLLs on PATH)
+      - name: Make uxplay.exe read arguments as UTF-8 (Thai server names)
         shell: pwsh
         run: |
-          $root = Resolve-Path dist/WahedMirror/uxplay
+          $mt = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\mt.exe" | Sort-Object FullName | Select-Object -Last 1
+          if (-not $mt) { throw "mt.exe not found" }
+          @'
+          <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+          <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
+            <application xmlns="urn:schemas-microsoft-com:asm.v3">
+              <windowsSettings>
+                <activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
+              </windowsSettings>
+            </application>
+          </assembly>
+          '@ | Set-Content -Encoding utf8 utf8.manifest
+          & $mt.FullName -nologo -manifest utf8.manifest "-outputresource:dist\WahedMirror\uxplay\bin\uxplay.exe;#1"
+          if ($LASTEXITCODE -ne 0) { throw "mt.exe failed ($LASTEXITCODE)" }
+
+      - name: Smoke test from a path with spaces and Thai (only bundled DLLs on PATH)
+        shell: pwsh
+        run: |
+          $app = Join-Path $env:RUNNER_TEMP "ครู Wahed Mirror"
+          Copy-Item dist/WahedMirror $app -Recurse
+          $root = Join-Path $app "uxplay"
           $env:PATH = "$root\bin;C:\Windows\System32;C:\Windows"
           $env:GST_PLUGIN_PATH = "$root\lib\gstreamer-1.0"
           $env:GST_PLUGIN_SYSTEM_PATH = "$root\lib\gstreamer-1.0"
           $env:GST_PLUGIN_SCANNER = "$root\libexec\gstreamer-1.0\gst-plugin-scanner.exe"
-          & "$root\bin\uxplay.exe" -v
+          $out = & "$root\bin\uxplay.exe" -n "ห้อง Change" -nh -v 2>&1 | Out-String
+          Write-Host $out
           if ($LASTEXITCODE -ne 0) { throw "uxplay.exe failed to start ($LASTEXITCODE)" }
+          if ($out -notmatch 'UxPlay version') { throw "uxplay -v printed no version" }
+          if ($out -match 'non-UTF-8') { throw "Thai server name rejected: UTF-8 manifest not effective" }
           foreach ($el in 'd3d11videosink','avdec_h264','avdec_aac','h264parse','wasapisink') {
             & "$root\bin\gst-inspect-1.0.exe" --exists $el
             if ($LASTEXITCODE -ne 0) { throw "GStreamer element missing: $el" }
           }
-          if (-not (Test-Path dist/WahedMirror/WahedMirror.exe)) { throw "WahedMirror.exe missing" }
+          if (-not (Test-Path (Join-Path $app "WahedMirror.exe"))) { throw "WahedMirror.exe missing" }
 
       - name: Add docs and licenses
         shell: pwsh

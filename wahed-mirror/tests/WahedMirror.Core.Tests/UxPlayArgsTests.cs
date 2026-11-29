@@ -46,3 +46,30 @@ public static class UxPlayArgsTests
         Check.Equal("30", UxPlayArgs.Build(new MirrorSettings(Fps: 45))[6]);
     }
 }
+
+public static class ServerNameSanitizeTests
+{
+    [Test]
+    public static void Dots_AreReplacedWithSpaces() =>
+        Check.Equal("ห้อง Change ม 5", new MirrorSettings(ServerName: "ห้อง.Change.ม.5").Normalize().ServerName);
+
+    [Test]
+    public static void LeadingDash_IsRemoved() =>
+        Check.Equal("vsync", new MirrorSettings(ServerName: "--vsync").Normalize().ServerName);
+
+    [Test]
+    public static void OnlyDashesOrDots_FallsBack() =>
+        Check.Equal("Wahed Mirror", new MirrorSettings(ServerName: "-.-").Normalize().ServerName);
+
+    [Test]
+    public static void LongThaiName_CappedAt50Utf8BytesOnCharBoundary()
+    {
+        string n = new MirrorSettings(ServerName: new string('ก', 40)).Normalize().ServerName; // 3 bytes each
+        Check.Equal(new string('ก', 16), n);
+        Check.True(System.Text.Encoding.UTF8.GetByteCount(n) <= 50, "<= 50 bytes");
+    }
+
+    [Test]
+    public static void ShortNames_Unchanged() =>
+        Check.Equal("Wahed Mirror", new MirrorSettings().Normalize().ServerName);
+}

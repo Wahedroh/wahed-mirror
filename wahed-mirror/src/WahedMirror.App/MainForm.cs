@@ -18,7 +18,7 @@ sealed class MainForm : Form
     readonly LogBuffer _log = new();
     readonly UxPlayProcess _uxplay;
 
-    readonly TextBox _name = new() { Width = 260 };
+    readonly TextBox _name = new() { Width = 260, MaxLength = MirrorSettings.MaxNameBytes };
     readonly ComboBox _resolution = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
     readonly ComboBox _fps = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 80 };
     readonly CheckBox _lowLatency = new() { Text = "โหมดหน่วงต่ำ", AutoSize = true };
@@ -42,6 +42,8 @@ sealed class MainForm : Form
         MinimumSize = new Size(560, 420);
 
         _uxplay = new UxPlayProcess(_exePath, _log);
+        int stale = UxPlayProcess.KillStale(_exePath);
+        if (stale > 0) _log.Add($"ปิด uxplay ที่ค้างอยู่ {stale} ตัว");
         _uxplay.Exited += code =>
         {
             if (_closing || !IsHandleCreated || IsDisposed) return;

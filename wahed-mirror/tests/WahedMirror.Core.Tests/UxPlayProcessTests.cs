@@ -99,3 +99,69 @@ public static class UxPlayProcessTests
         Check.True(threw, "second Start must throw");
     }
 }
+
+public static class UxPlayProcessDrainTests
+{
+    [Test]
+    public static void Exited_FiresAfterFinalOutputLineIsLogged()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        string root = Path.Combine(Path.GetTempPath(), "wm-drain-" + Guid.NewGuid().ToString("N"), "uxplay", "bin");
+        Directory.CreateDirectory(root);
+        string exe = Path.Combine(root, "uxplay.exe");
+        // The last output arrives after the main process has exited (a child still holds the pipe),
+        // and has no trailing newline, like UxPlay's non-UTF-8 message.
+        File.WriteAllText(exe, "#!/bin/sh\n(sleep 0.5; printf 'Error: final cause' >&2) &\nexit 3\n");
+        File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var log = new LogBuffer();
+        using var p = new UxPlayProcess(exe, log);
+        string? seenAtExit = null; var done = new ManualResetEventSlim();
+        p.Exited += _ => { seenAtExit = log.Tail(1); done.Set(); };
+        p.Start(new MirrorSettings());
+        Check.True(done.Wait(5000), "exited");
+        Check.Equal("Error: final cause", seenAtExit);
+    }
+}
+
+public static class OrphanTests
+{
+    // Windows-only (runs in CI): closing the job handle must kill an assigned process, as when Wahed Mirror crashes.
+    [Test]
+    public static void KillOnCloseJob_KillsAssignedProcess_OnWindows()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var job = new KillOnCloseJob();
+        using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ping", "-n 30 127.0.0.1") { CreateNoWindow = true, UseShellExecute = false })!;
+        job.Assign(p);
+        job.Dispose();
+        Check.True(p.WaitForExit(5000), "process killed when job closed");
+    }
+
+    [Test]
+    public static void KillStale_KillsLeftoverFromSameFolder()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        string bin = Path.Combine(Path.GetTempPath(), "wm-stale-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(bin);
+        string exe = Path.Combine(bin, "sleep");
+        File.Copy("/bin/sleep", exe);
+        File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        using var left = System.Diagnostics.Process.Start(exe, "30");
+        Thread.Sleep(200);
+        Check.Equal(1, UxPlayProcess.KillStale(exe));
+        Check.True(left.WaitForExit(3000), "leftover killed");
+    }
+
+    [Test]
+    public static void KillStale_IgnoresSameNameFromOtherFolder()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        string bin = Path.Combine(Path.GetTempPath(), "wm-stale-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(bin);
+        using var other = System.Diagnostics.Process.Start("/bin/sleep", "30");
+        Thread.Sleep(200);
+        Check.Equal(0, UxPlayProcess.KillStale(Path.Combine(bin, "sleep")));
+        Check.True(!other.HasExited, "other folder's process untouched");
+        other.Kill();
+    }
+}
