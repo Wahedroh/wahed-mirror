@@ -1,0 +1,75 @@
+name: Build Wahed Mirror
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-libplist
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-gstreamer
+            mingw-w64-ucrt-x86_64-gst-plugins-base
+            mingw-w64-ucrt-x86_64-gst-plugins-good
+            mingw-w64-ucrt-x86_64-gst-plugins-bad
+            mingw-w64-ucrt-x86_64-gst-libav
+
+      - name: Build and bundle UxPlay
+        shell: msys2 {0}
+        run: bash wahed-mirror/packaging/bundle-uxplay.sh dist/WahedMirror/uxplay
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Core tests
+        run: dotnet run --project wahed-mirror/tests/WahedMirror.Core.Tests -c Release
+
+      - name: Publish app
+        run: >-
+          dotnet publish wahed-mirror/src/WahedMirror.App/WahedMirror.App.csproj -c Release -r win-x64
+          --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+          -o dist/WahedMirror
+
+      - name: Smoke test bundle (only bundled DLLs on PATH)
+        shell: pwsh
+        run: |
+          $root = Resolve-Path dist/WahedMirror/uxplay
+          $env:PATH = "$root\bin;C:\Windows\System32;C:\Windows"
+          $env:GST_PLUGIN_PATH = "$root\lib\gstreamer-1.0"
+          $env:GST_PLUGIN_SYSTEM_PATH = "$root\lib\gstreamer-1.0"
+          $env:GST_PLUGIN_SCANNER = "$root\libexec\gstreamer-1.0\gst-plugin-scanner.exe"
+          & "$root\bin\uxplay.exe" -v
+          if ($LASTEXITCODE -ne 0) { throw "uxplay.exe failed to start ($LASTEXITCODE)" }
+          foreach ($el in 'd3d11videosink','avdec_h264','avdec_aac','h264parse','wasapisink') {
+            & "$root\bin\gst-inspect-1.0.exe" --exists $el
+            if ($LASTEXITCODE -ne 0) { throw "GStreamer element missing: $el" }
+          }
+          if (-not (Test-Path dist/WahedMirror/WahedMirror.exe)) { throw "WahedMirror.exe missing" }
+
+      - name: Add docs and licenses
+        shell: pwsh
+        run: |
+          Copy-Item wahed-mirror/README.th.md dist/WahedMirror/
+          New-Item -ItemType Directory -Force dist/WahedMirror/LICENSES | Out-Null
+          Copy-Item dist/WahedMirror/uxplay/licenses/UxPlay-LICENSE.txt dist/WahedMirror/LICENSES/UxPlay-GPLv3.txt
+          Get-ChildItem dist/WahedMirror -Filter *.pdb | Remove-Item
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WahedMirror-win-x64
+          path: dist/WahedMirror
