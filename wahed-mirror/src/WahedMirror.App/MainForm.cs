@@ -25,6 +25,10 @@ sealed class MainForm : Form
     readonly CheckBox _audio = new() { Text = "เสียง", AutoSize = true, ForeColor = Theme.Navy, Margin = new Padding(0, 4, 0, 0) };
     readonly PillButton _start = new() { Text = "▶  เริ่ม", Width = 132, Height = 42, Fill = Theme.Yellow, TextColor = Theme.NavyDark, Margin = new Padding(0, 0, 10, 0) };
     readonly PillButton _stop = new() { Text = "■  หยุด", Width = 112, Height = 42, Fill = Theme.Navy, TextColor = Color.White, Enabled = false, Margin = new Padding(0, 0, 10, 0) };
+    readonly PillButton _fullscreen = new() { Text = "⛶  เต็มจอ", Width = 136, Height = 42, Fill = Theme.Blue, TextColor = Color.White, Enabled = false, Margin = new Padding(0, 0, 10, 0) };
+    readonly MirrorWindow _mirror = new();
+    const int HotkeyEsc = 0x5741;
+    bool _escRegistered;
     readonly PillButton _firewall = new() { Text = "อนุญาต Firewall", Width = 150, Height = 42, Fill = Color.White, TextColor = Theme.Navy, Outline = Theme.Line, Margin = Padding.Empty };
     readonly StatusChip _status = new() { Dock = DockStyle.Top, Height = 34 };
     readonly TextBox _logBox = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, BackColor = Theme.NavyDark, ForeColor = ColorTranslator.FromHtml("#d7e4f5"), Font = Theme.Mono(9f) };
@@ -41,7 +45,7 @@ sealed class MainForm : Form
         Font = Theme.Body(10f);
         BackColor = Theme.Paper;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(600, 620);
+        ClientSize = new Size(630, 620);
         MinimumSize = new Size(560, 560);
 
         _uxplay = new UxPlayProcess(_exePath, _log);
@@ -71,7 +75,7 @@ sealed class MainForm : Form
         settingsCard.Controls.Add(form);
 
         var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Top, WrapContents = false, BackColor = Theme.Paper };
-        buttons.Controls.AddRange(new Control[] { _start, _stop, _firewall });
+        buttons.Controls.AddRange(new Control[] { _start, _stop, _fullscreen, _firewall });
 
         // log card (dark navy)
         var logTitle = new Label { Text = "บันทึกการทำงาน", Dock = DockStyle.Top, Height = 26, ForeColor = ColorTranslator.FromHtml("#9db4d3"), BackColor = Theme.NavyDark, Font = Theme.Body(9f, FontStyle.Bold) };
@@ -94,7 +98,12 @@ sealed class MainForm : Form
         _start.Click += (_, _) => StartMirror();
         _stop.Click += (_, _) => _uxplay.Stop();
         _firewall.Click += (_, _) => AllowFirewall();
-        _logTimer.Tick += (_, _) => RefreshLog();
+        _fullscreen.Click += (_, _) => ToggleFullscreen();
+        _logTimer.Tick += (_, _) =>
+        {
+            RefreshLog();
+            if (_mirror.IsStale) { _mirror.Forget(); UpdateFullscreenUi(); }   // iPad disconnected / window replaced
+        };
 
         LoadSettings();
         SetRunning(false);
@@ -169,6 +178,8 @@ sealed class MainForm : Form
     {
         _start.Enabled = !running && File.Exists(_exePath);
         _stop.Enabled = running;
+        _fullscreen.Enabled = running;
+        if (!running) { _mirror.Forget(); UpdateFullscreenUi(); }
         foreach (Control c in new Control[] { _name, _resolution, _fps, _lowLatency, _audio }) c.Enabled = !running;
         if (running) _status.Set("กำลังรอไอแพด… (ศูนย์ควบคุม → การสะท้อนหน้าจอ)", Theme.Green);
         else _status.Set("หยุดแล้ว", Theme.Muted);
@@ -207,8 +218,45 @@ sealed class MainForm : Form
         }
     }
 
+    void ToggleFullscreen()
+    {
+        if (_uxplay.ProcessId is not int pid || !_uxplay.IsRunning) return;
+        if (!_mirror.Toggle(pid))
+        {
+            _status.Set("ยังไม่มีภาพจากไอแพด — กดสะท้อนหน้าจอที่ไอแพดก่อน", Theme.Orange);
+            return;
+        }
+        UpdateFullscreenUi();
+    }
+
+    void UpdateFullscreenUi()
+    {
+        _fullscreen.Text = _mirror.IsFullscreen ? "ออกจากเต็มจอ" : "⛶  เต็มจอ";
+        _fullscreen.Invalidate();
+        // Esc leaves fullscreen; the key is only taken while the picture is fullscreen
+        if (_mirror.IsFullscreen && !_escRegistered) _escRegistered = RegisterHotKey(Handle, HotkeyEsc, 0, 0x1B);
+        else if (!_mirror.IsFullscreen && _escRegistered) { UnregisterHotKey(Handle, HotkeyEsc); _escRegistered = false; }
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        const int WM_HOTKEY = 0x0312;
+        if (m.Msg == WM_HOTKEY && m.WParam.ToInt32() == HotkeyEsc)
+        {
+            _mirror.Restore();
+            UpdateFullscreenUi();
+            return;
+        }
+        base.WndProc(ref m);
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hWnd, int id, uint modifiers, uint vk);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
+        _mirror.Restore();
+        if (_escRegistered) { UnregisterHotKey(Handle, HotkeyEsc); _escRegistered = false; }
         _closing = true;
         _logTimer.Stop();
         _uxplay.Dispose();
